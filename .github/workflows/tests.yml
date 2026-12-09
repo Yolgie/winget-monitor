@@ -1,0 +1,56 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - run: bash ./gradlew build
+
+  windows-smoke:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Set up WinGet
+        shell: pwsh
+        run: |
+          $windowsApps = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps'
+          $env:PATH = "$windowsApps;$env:PATH"
+          Add-Content -Path $env:GITHUB_PATH -Value $windowsApps
+
+          if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+            Install-Module -Name Microsoft.WinGet.Client -Repository PSGallery -Scope CurrentUser -Force
+            Repair-WinGetPackageManager
+          }
+
+          winget.exe --version
+          if ($LASTEXITCODE -ne 0) { throw 'WinGet is unavailable.' }
+      - run: .\gradlew.bat installDist
+      - name: Run the CLI with real WinGet
+        shell: pwsh
+        run: .\scripts\windows-smoke.ps1
