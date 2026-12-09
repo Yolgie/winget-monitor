@@ -1,0 +1,7 @@
+Checking for available upgrades...
+Name                        Id                       Version    Available  Source
+---------------------------------------------------------------------------------
+Notepad++ (64-bit x64)      Notepad++.Notepad++      8.6        8.7        winget
+PowerToys                   Microsoft.PowerToys      0.91.0     0.91.1     winget
+2 upgrades available.
+4 package(s) have version numbers that cannot be determined. Use --include-unknown to see all results.
