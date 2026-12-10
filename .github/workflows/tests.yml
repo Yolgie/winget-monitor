@@ -50,7 +50,7 @@ jobs:
 
           winget.exe --version
           if ($LASTEXITCODE -ne 0) { throw 'WinGet is unavailable.' }
-      - run: .\gradlew.bat installDist
+      - run: .\gradlew.bat --no-daemon installDist
       - name: Run the CLI with real WinGet
         shell: pwsh
         run: .\scripts\windows-smoke.ps1
