@@ -57,7 +57,7 @@ try {
         Write-Output 'WinGet package listing for hexyl'
         winget.exe list --id sharkdp.hexyl --exact --source winget --accept-source-agreements --disable-interactivity
         Write-Output 'WinGet upgrade listing'
-        powershell.exe -Command '&{winget upgrade --accept-source-agreements --accept-package-agreements}' 2>&1 | Out-Host
+        powershell.exe -Command '&{winget upgrade --accept-source-agreements}' 2>&1 | Out-Host
         throw "Expected hexyl as the only added update. Before ($($before.Count)): $($before.Names -join ', '). After ($($after.Count)): $($after.Names -join ', ')."
     }
     Write-Output "WinGet smoke test passed: $($before.Count) updates before installation, $($after.Count) after (hexyl added)."

@@ -57,7 +57,7 @@ class WingetMonitorCliTest {
             """
             #!/bin/sh
             if [ "$#" -ne 2 ] || [ "$1" != '-Command' ] ||
-                [ "$2" != '&{winget upgrade --accept-source-agreements --accept-package-agreements}' ]; then
+                [ "$2" != '&{winget upgrade --accept-source-agreements}' ]; then
                 exit 99
             fi
             printf '%s' "${'$'}WINGET_TEST_OUTPUT"
