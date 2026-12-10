@@ -86,7 +86,7 @@ Example JSON output:
 
 Run `bash ./gradlew test` on Linux or `.\gradlew.bat test` on Windows with Java 21. JUnit checks parsing and JSON output. On Linux, it also launches the installed distribution and uses `WINGET_MONITOR_POWERSHELL` to point the CLI at a test stub or a missing executable. These tests use temporary home directories.
 
-On Windows with WinGet installed, run `.\gradlew.bat installDist` followed by `pwsh -File .\scripts\windows-smoke.ps1` to check the packaged CLI against real WinGet. On a disposable runner, add `-TestUpgrade` to run the CLI before and after installing hexyl 0.15.0 and verify that hexyl is the only update added. GitHub Actions enables this check on pull requests and manual runs of the **Tests** workflow. Pushes and pull requests run the deterministic suite on Linux.
+On Windows with WinGet installed, run `.\gradlew.bat installDist` followed by `pwsh -File .\scripts\windows-smoke.ps1` to check the packaged CLI against real WinGet. On a disposable runner, add `-TestUpgrade` to run the CLI before and after installing hexyl 0.15.0 and verify that hexyl is the only update added. GitHub Actions runs the Linux suite and Windows smoke check on pull requests and manual runs of the **Tests** workflow. Pushes to `main` run the Linux suite.
 
 ## License
 
