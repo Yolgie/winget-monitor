@@ -53,7 +53,8 @@ fun main() {
  */
 fun runWingetCommand(logger: Logger): String {
     try {
-        val wingetCommand = "winget upgrade --accept-source-agreements --accept-package-agreements"
+        // Installer flags such as --accept-package-agreements disable upgrade listing mode.
+        val wingetCommand = "winget upgrade --accept-source-agreements"
         logger.log("Executing command: $wingetCommand")
 
         val powershell = System.getenv("WINGET_MONITOR_POWERSHELL") ?: "powershell.exe"
