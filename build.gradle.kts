@@ -16,11 +16,16 @@ dependencies {
 
     testImplementation(platform("org.junit:junit-bom:6.0.2"))
     testImplementation("org.junit.jupiter:junit-jupiter")
+    testImplementation("com.google.code.gson:gson:2.11.0")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
+val installedApplication = tasks.installDist.map { it.destinationDir }
+
 tasks.test {
     useJUnitPlatform()
+    inputs.dir(installedApplication)
+    systemProperty("wingetMonitor.installDir", installedApplication.get().absolutePath)
 }
 
 kotlin {

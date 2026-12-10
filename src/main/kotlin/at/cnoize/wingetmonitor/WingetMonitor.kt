@@ -5,8 +5,8 @@ import java.io.InputStreamReader
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.nio.file.StandardOpenOption
+import java.time.Instant
 import java.time.LocalDateTime
-import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 /**
@@ -16,8 +16,7 @@ import java.time.format.DateTimeFormatter
  */
 fun main() {
     val logger = Logger()
-    val timestamp = LocalDateTime.now().atZone(ZoneOffset.UTC)
-    val timestampStr = timestamp.format(DateTimeFormatter.ISO_INSTANT)
+    val timestampStr = Instant.now().toString()
 
     logger.log("Starting Winget Update Monitor at $timestampStr")
 
@@ -54,11 +53,13 @@ fun main() {
  */
 fun runWingetCommand(logger: Logger): String {
     try {
-        val wingetCommand = "winget upgrade --accept-source-agreements --accept-package-agreements"
+        // Installer flags such as --accept-package-agreements disable upgrade listing mode.
+        val wingetCommand = "winget upgrade --accept-source-agreements"
         logger.log("Executing command: $wingetCommand")
 
+        val powershell = System.getenv("WINGET_MONITOR_POWERSHELL") ?: "powershell.exe"
         val process = ProcessBuilder(
-            "powershell.exe", "-Command", 
+            powershell, "-Command",
             "&{$wingetCommand}"
         ).redirectErrorStream(true).start()
 
@@ -88,10 +89,6 @@ fun parseWingetOutput(output: String): List<Update> {
     val updates = mutableListOf<Update>()
     val lines = output.lines()
 
-    if (output.contains("No available upgrades") || output.contains("No updates available")) {
-        return emptyList()
-    }
-
     val headerIndex = lines.indexOfFirst { 
         it.contains("Name") && it.contains("Version") && it.contains("Available") 
     }
@@ -115,11 +112,12 @@ fun parseWingetOutput(output: String): List<Update> {
     for (i in (separatorIndex + 1) until lines.size) {
         val line = lines[i]
 
-        if (line.isBlank() || line.startsWith("No") || line.contains("upgrades available")) {
+        if (line.isBlank()) {
             continue
         }
 
-        if (line.startsWith("--") || line.startsWith("The") || line.startsWith("Found")) {
+        if (line.startsWith("--") || line.startsWith("The following packages ") ||
+            line.startsWith("Found ") || upgradeSummary.matches(line.trim())) {
             break
         }
 
@@ -164,6 +162,8 @@ fun parseWingetOutput(output: String): List<Update> {
 
     return updates
 }
+
+private val upgradeSummary = Regex("""\d+ upgrades? available\.?""")
 
 /**
  * Creates a JSON string from the updates list.
