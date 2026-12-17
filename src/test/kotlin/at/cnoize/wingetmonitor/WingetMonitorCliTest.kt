@@ -9,16 +9,38 @@ import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 import java.util.concurrent.TimeUnit
-import kotlin.io.path.createDirectory
+import kotlin.io.path.createDirectories
 import kotlin.io.path.readText
+import kotlin.io.path.setLastModifiedTime
 import kotlin.io.path.writeText
 
 @EnabledOnOs(OS.LINUX)
 class WingetMonitorCliTest {
     @TempDir
     lateinit var tempDir: Path
+
+    private val home get() = tempDir.resolve("test home")
+
+    @Test
+    fun `installed CLI rotates the previous UTC day's log before appending new messages`() {
+        val yesterday = LocalDate.now(ZoneOffset.UTC).minusDays(1)
+        val log = home.createDirectories().resolve(".winget-monitor.log")
+        log.writeText("previous scan")
+        log.setLastModifiedTime(FileTime.from(yesterday.atStartOfDay(ZoneOffset.UTC).toInstant()))
+
+        val result = runMonitor(createPowerShellStub(), output = upgradeOutput())
+
+        assertEquals(0, result.exitCode, result.log)
+        assertEquals("previous scan", home.resolve(".winget-monitor.$yesterday.log").readText())
+        assertFalse("previous scan" in result.log)
+        assertTrue("INFO Found 2 updates" in result.log, result.log)
+        assertTrue("INFO Found 2 updates" in tempDir.resolve("console.log").readText())
+    }
 
     @Test
     fun `installed CLI writes available upgrades and logs success`() {
@@ -81,6 +103,7 @@ class WingetMonitorCliTest {
 
     private fun assertFailedScan(result: RunResult, code: String) {
         assertEquals(1, result.exitCode, result.log)
+        assertTrue("ERROR Scan failed ($code)" in result.log, result.log)
         assertEquals("failed", result.report.get("status").asString)
         assertEquals(code, result.report.getAsJsonObject("error").get("code").asString)
         assertFalse(result.report.has("updateCount"))
@@ -105,7 +128,7 @@ class WingetMonitorCliTest {
     }
 
     private fun runMonitor(powershell: Path, output: String = "", commandExitCode: Int = 0): RunResult {
-        val home = tempDir.resolve("test home").createDirectory()
+        home.createDirectories()
         val reportFile = home.resolve(".winget-monitor")
         reportFile.writeText("""{"timestamp":"2026-01-15T12:34:56Z","updateCount":0,"updates":[]}""")
         val console = tempDir.resolve("console.log")
