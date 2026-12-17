@@ -35,11 +35,3 @@ kotlin {
 application {
     mainClass.set("at.cnoize.wingetmonitor.WingetMonitorKt")
 }
-
-//tasks.jar {
-//    manifest {
-//        attributes["Main-Class"] = "at.cnoize.wingetmonitor.WingetMonitorKt"
-//    }
-//    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-//    from(configurations.runtimeClasspath.get().map { if (it.isDirectory) it else zipTree(it) })
-//}

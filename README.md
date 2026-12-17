@@ -1,59 +1,48 @@
 # Winget Monitor
 
-A lightweight utility to monitor available Windows program updates using the Windows Package Manager (winget).
-
-## Description
-
-Winget Monitor is a Kotlin application that checks for available updates to installed software on Windows systems using the `winget` command-line tool. It parses the output, creates a structured JSON file with update information, and logs the results.
-
-## Features
-
-- Automatically detects available updates for installed software
-- Generates a structured JSON output file with update details
-- Logs all activities for troubleshooting
-- Handles cases where winget is not installed or no updates are available
-- Minimal resource usage
+Winget Monitor runs a single `winget upgrade --accept-source-agreements` scan and writes a JSON report. It lists available updates without installing them. Use the included Windows launcher for scheduled scans.
 
 ## Requirements
 
-- Windows operating system
-- [Windows Package Manager (winget)](https://github.com/microsoft/winget-cli) installed
-- Java 21 or higher
+- Windows with Windows PowerShell (`powershell.exe`) and [WinGet](https://github.com/microsoft/winget-cli) available to the account running the scan.
+- **English WinGet output.** The parser reads English column headers and messages. Localized output is unsupported and can produce an `invalid_output` failure.
+- JDK 21 to build. The packaged launcher needs Java 21 or later on `PATH` or via `JAVA_HOME`.
 
-## Installation
+## Build and run on Windows
 
-1. Ensure you have Java 21 or higher installed
-2. Clone this repository:
-   ```
-   git clone https://github.com/yourusername/winget-monitor.git
-   ```
-3. Build the application:
-   ```
-   cd winget-monitor
-   ./gradlew build
-   ```
+From the repository root in PowerShell, use the Gradle wrapper to build, test and assemble the distribution.
 
-## Usage
-
-Run the application using Gradle:
-
-```
-./gradlew run
+```powershell
+.\gradlew.bat build installDist
 ```
 
-Or build a JAR file and run it directly:
+Run the packaged launcher and inspect the exit code and report.
 
+```powershell
+.\build\install\winget-monitor\bin\winget-monitor.bat
+$LASTEXITCODE
+Get-Content -Raw "$HOME\.winget-monitor" | ConvertFrom-Json
 ```
-./gradlew jar
-java -jar build/libs/winget-monitor-1.0-SNAPSHOT.jar
-```
 
-### Output
+To deploy, copy the entire `build\install\winget-monitor` directory to a stable location such as `C:\Tools\winget-monitor`. Keep `bin` and `lib` together. The launcher loads the application and its dependencies from `lib`.
 
-The application creates two files in your home directory:
+For a one-off development run, use `.\gradlew.bat run`.
 
-1. `.winget-monitor` - JSON file containing the outcome of the latest scan
-2. `.winget-monitor.log` - Log file with execution details
+## Schedule scans with Task Scheduler
+
+1. Open **Task Scheduler** and select **Create Task**. Choose the Windows account that has WinGet and Java available and whose applications you want to check.
+2. On **Triggers**, add a schedule such as daily at a fixed time.
+3. On **Actions**, select **Start a program**. For the example deployment above, set **Program/script** to `cmd.exe` and **Add arguments** to `/d /c C:\Tools\winget-monitor\bin\winget-monitor.bat`.
+4. Save the task and select **Run**. Check **Last Run Result** and the timestamp in the report under the task account's home directory.
+
+## Reading the results
+
+The monitor writes two files in the home directory of the account running the scan (normally `%USERPROFILE%`).
+
+- `.winget-monitor` contains the latest JSON report. Each scan replaces the previous report.
+- `.winget-monitor.log` records execution details.
+
+Check `status` before reading the update list. The UTC `timestamp` marks the start of the scan. Each update's `version` is the available version from WinGet's **Available** column.
 
 A successful scan exits with code `0` and writes `"status": "ok"`. A confirmed scan with zero updates has `"updateCount": 0` and `"updates": []`.
 
@@ -90,13 +79,9 @@ A failed or incomplete scan exits with code `1` and writes `"status": "failed"` 
 }
 ```
 
-Error codes are `command_unavailable` when PowerShell could not start, `command_failed` when WinGet failed, `incomplete_sources` for recognized source warnings, and `invalid_output` for unrecognized or malformed output. WinGet text parsing uses English messages and column headers.
+Error codes are `command_unavailable` when PowerShell could not start, `command_failed` when WinGet failed, `incomplete_sources` for recognized source warnings, and `invalid_output` for unrecognized or malformed output.
 
-## Integration Ideas
-
-- Schedule the application to run periodically using Windows Task Scheduler
-- Create a dashboard to visualize available updates
-- Set up notifications when important updates are available
+If the monitor cannot write the report, it exits with code `1` and an older report may remain. Check the exit code, log and timestamp when using the file in automation.
 
 ## Tests
 
