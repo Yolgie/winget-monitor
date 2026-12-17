@@ -52,14 +52,15 @@ java -jar build/libs/winget-monitor-1.0-SNAPSHOT.jar
 
 The application creates two files in your home directory:
 
-1. `.winget-monitor` - JSON file containing update information
+1. `.winget-monitor` - JSON file containing the outcome of the latest scan
 2. `.winget-monitor.log` - Log file with execution details
 
-Example JSON output:
+A successful scan exits with code `0` and writes `"status": "ok"`. A confirmed scan with zero updates has `"updateCount": 0` and `"updates": []`.
 
 ```json
 {
   "timestamp": "2023-05-15T10:30:45.123Z",
+  "status": "ok",
   "updateCount": 2,
   "updates": [
     {
@@ -75,6 +76,21 @@ Example JSON output:
   ]
 }
 ```
+
+A failed or incomplete scan exits with code `1` and writes `"status": "failed"` with an error code and message. A failed report omits `updateCount` and `updates`. Readers should check `status` before using the update list.
+
+```json
+{
+  "timestamp": "2023-05-15T10:30:45.123Z",
+  "status": "failed",
+  "error": {
+    "code": "incomplete_sources",
+    "message": "Failed when searching source; results will not be included: msstore"
+  }
+}
+```
+
+Error codes are `command_unavailable` when PowerShell could not start, `command_failed` when WinGet failed, `incomplete_sources` for recognized source warnings, and `invalid_output` for unrecognized or malformed output. WinGet text parsing uses English messages and column headers.
 
 ## Integration Ideas
 
