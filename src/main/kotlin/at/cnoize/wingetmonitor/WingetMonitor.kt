@@ -1,9 +1,10 @@
 package at.cnoize.wingetmonitor
 
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Paths
+import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.time.Instant
 import java.time.LocalDateTime
@@ -30,13 +31,14 @@ fun main() {
         logger.log("Finished Winget Update Monitor")
 
         System.exit(0)
-    } catch (e: WingetNotInstalledException) {
-        logger.log("Error: Winget is not installed or failed to run: ${e.message}")
-
-        val emptyOutput = createJsonOutput(timestampStr, emptyList())
-        writeOutputFile(emptyOutput)
-
-        System.exit(0)
+    } catch (e: ScanException) {
+        logger.log("Scan failed (${e.code}): ${e.message}")
+        try {
+            writeOutputFile(createFailureJson(timestampStr, e))
+        } catch (writeError: IOException) {
+            logger.log("Could not write failed scan report: ${writeError.message}")
+        }
+        System.exit(1)
     } catch (e: Exception) {
         logger.log("Internal error: ${e.message}")
         e.printStackTrace()
@@ -49,57 +51,61 @@ fun main() {
  * Runs the winget upgrade command and returns its output.
  * 
  * @param logger The logger instance to log messages
- * @throws WingetNotInstalledException if winget is not installed or fails to run
+ * @throws ScanException if the command cannot be started or fails
  */
 fun runWingetCommand(logger: Logger): String {
-    try {
-        // Installer flags such as --accept-package-agreements disable upgrade listing mode.
-        val wingetCommand = "winget upgrade --accept-source-agreements"
-        logger.log("Executing command: $wingetCommand")
+    // Installer flags such as --accept-package-agreements disable upgrade listing mode.
+    val wingetCommand = "winget upgrade --accept-source-agreements"
+    logger.log("Executing command: $wingetCommand")
 
-        val powershell = System.getenv("WINGET_MONITOR_POWERSHELL") ?: "powershell.exe"
-        val process = ProcessBuilder(
-            powershell, "-Command",
-            "&{$wingetCommand}"
+    val powershell = System.getenv("WINGET_MONITOR_POWERSHELL") ?: "powershell.exe"
+    val process = try {
+        // A missing winget command leaves LASTEXITCODE unchanged.
+        ProcessBuilder(
+            powershell, "-NoProfile", "-Command",
+            "&{\$global:LASTEXITCODE = 1; $wingetCommand; exit \$LASTEXITCODE}"
         ).redirectErrorStream(true).start()
-
-        val reader = BufferedReader(InputStreamReader(process.inputStream))
-        val output = StringBuilder()
-        var line: String?
-
-        while (reader.readLine().also { line = it } != null) {
-            output.append(line).append("\n")
-        }
-
-        val exitCode = process.waitFor()
-        if (exitCode != 0) {
-            throw WingetNotInstalledException("Winget command failed with exit code $exitCode")
-        }
-
-        return output.toString()
-    } catch (e: Exception) {
-        throw WingetNotInstalledException("Failed to run winget: ${e.message}")
+    } catch (e: IOException) {
+        throw ScanException("command_unavailable", "Could not start PowerShell: ${e.message}")
     }
+
+    val output = try {
+        process.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+    } catch (e: IOException) {
+        throw ScanException("command_failed", "Could not read WinGet output: ${e.message}")
+    }
+    val exitCode = process.waitFor()
+    if (exitCode != 0) {
+        throw ScanException("command_failed", "WinGet command failed with exit code $exitCode.")
+    }
+    return output
 }
 
 /**
- * Parses the winget output to extract updatable programs.
+ * Parses a completed WinGet listing or throws when the scan result is unknown.
  */
 fun parseWingetOutput(output: String): List<Update> {
-    val updates = mutableListOf<Update>()
-    val lines = output.lines()
-
-    val headerIndex = lines.indexOfFirst { 
-        it.contains("Name") && it.contains("Version") && it.contains("Available") 
+    val lines = output.replace(terminalEscape, "").lines()
+    for (line in lines) {
+        val text = line.trim()
+        if (text.startsWith("Failed when searching source; results will not be included:") ||
+            text.startsWith("Failed in attempting to update the source:")
+        ) {
+            throw ScanException("incomplete_sources", text)
+        }
     }
 
+    val headerIndex = lines.indexOfFirst { upgradeHeader.matches(it.trim()) }
     if (headerIndex == -1) {
-        return emptyList()
+        if (lines.any { isNoUpdateMessage(it.trim()) }) {
+            return emptyList()
+        }
+        throw ScanException("invalid_output", "WinGet did not return a recognized upgrade table or empty result.")
     }
 
     val separatorIndex = headerIndex + 1
-    if (separatorIndex >= lines.size || !lines[separatorIndex].contains("---")) {
-        return emptyList()
+    if (separatorIndex >= lines.size || !tableSeparator.matches(lines[separatorIndex].trim())) {
+        throw ScanException("invalid_output", "The WinGet upgrade table has no valid separator.")
     }
 
     val headerLine = lines[headerIndex]
@@ -108,62 +114,53 @@ fun parseWingetOutput(output: String): List<Update> {
     val versionIndex = headerLine.indexOf("Version")
     val availableIndex = headerLine.indexOf("Available")
     val sourceIndex = headerLine.indexOf("Source")
+    val updates = mutableListOf<Update>()
 
-    for (i in (separatorIndex + 1) until lines.size) {
-        val line = lines[i]
+    for (line in lines.drop(separatorIndex + 1)) {
+        val text = line.trim()
+        if (text.isEmpty()) continue
+        if (upgradeSummary.matches(text) || text.startsWith("The following packages ") ||
+            skippedPackages.matches(text)
+        ) break
 
-        if (line.isBlank()) {
-            continue
+        if (line.length <= availableIndex) {
+            throw ScanException("invalid_output", "The WinGet upgrade table contains an incomplete row.")
         }
 
-        if (line.startsWith("--") || line.startsWith("The following packages ") ||
-            line.startsWith("Found ") || upgradeSummary.matches(line.trim())) {
-            break
+        val name = line.substring(nameIndex, idIndex).trim()
+        val id = line.substring(idIndex, versionIndex).trim()
+        val versionEnd = if (sourceIndex < 0) line.length else minOf(sourceIndex, line.length)
+        val version = line.substring(availableIndex, versionEnd).trim()
+        if (name.isEmpty() || id.isEmpty() || version.isEmpty()) {
+            throw ScanException("invalid_output", "The WinGet upgrade table contains an incomplete row.")
         }
-
-        try {
-            if (line.length < availableIndex) {
-                continue
-            }
-
-            val name = if (nameIndex >= 0 && idIndex > nameIndex) {
-                line.substring(nameIndex, idIndex).trim()
-            } else {
-                continue
-            }
-
-            val version = if (availableIndex > versionIndex && versionIndex >= 0) {
-                val versionEnd = if (sourceIndex > availableIndex) {
-                    sourceIndex
-                } else {
-                    line.length
-                }
-
-                if (availableIndex < line.length) {
-                    line.substring(availableIndex, minOf(versionEnd, line.length)).trim()
-                } else {
-                    continue
-                }
-            } else {
-                continue
-            }
-
-            val source = if (sourceIndex >= 0 && sourceIndex < line.length) {
-                line.substring(sourceIndex).trim()
-            } else {
-                "winget"
-            }
-
-            updates.add(Update(name, version, source))
-        } catch (e: Exception) {
-            continue
-        }
+        val source = if (sourceIndex in 0 until line.length) line.substring(sourceIndex).trim() else "winget"
+        updates.add(Update(name, version, source))
     }
 
+    if (updates.isEmpty()) {
+        throw ScanException("invalid_output", "The WinGet upgrade table contains no package rows.")
+    }
     return updates
 }
 
+private fun isNoUpdateMessage(text: String): Boolean =
+    text.trimEnd('.') in noUpdateMessages || zeroUpgradeSummary.matches(text) || skippedPackages.matches(text)
+
+private val noUpdateMessages = setOf(
+    "No available upgrade found",
+    "No available upgrades",
+    "No updates available",
+    "No applicable upgrade found",
+    "No packages need an update",
+    "No installed package found matching input criteria"
+)
+private val terminalEscape = Regex("\u001B\\[[0-?]*[ -/]*[@-~]")
+private val upgradeHeader = Regex("""Name\s+Id\s+Version\s+Available(?:\s+Source)?""")
+private val tableSeparator = Regex("-{3,}")
 private val upgradeSummary = Regex("""\d+ upgrades? available\.?""")
+private val zeroUpgradeSummary = Regex("""0 upgrades? available\.?""")
+private val skippedPackages = Regex("""\d+ package\(s\) have (version numbers that cannot be determined|pins that prevent upgrade)\..*""")
 
 /**
  * Creates a JSON string from the updates list.
@@ -172,6 +169,7 @@ fun createJsonOutput(timestamp: String, updates: List<Update>): String {
     val sb = StringBuilder()
     sb.append("{\n")
     sb.append("  \"timestamp\": \"$timestamp\",\n")
+    sb.append("  \"status\": \"ok\",\n")
     sb.append("  \"updateCount\": ${updates.size},\n")
     sb.append("  \"updates\": [\n")
 
@@ -193,6 +191,18 @@ fun createJsonOutput(timestamp: String, updates: List<Update>): String {
     return sb.toString()
 }
 
+private fun createFailureJson(timestamp: String, error: ScanException): String =
+    """
+    {
+      "timestamp": "$timestamp",
+      "status": "failed",
+      "error": {
+        "code": "${error.code}",
+        "message": "${escapeJson(error.message.orEmpty())}"
+      }
+    }
+    """.trimIndent()
+
 /**
  * Escapes special characters in JSON strings.
  */
@@ -203,7 +213,10 @@ fun escapeJson(str: String): String {
              .replace("\n", "\\n")
              .replace("\r", "\\r")
              .replace("\t", "\\t")
+             .replace(jsonControlCharacter) { "\\u" + it.value.single().code.toString(16).padStart(4, '0') }
 }
+
+private val jsonControlCharacter = Regex("[\u0000-\u001f]")
 
 /**
  * Writes the JSON output to the output file.
@@ -212,12 +225,17 @@ fun writeOutputFile(content: String) {
     val userHome = System.getProperty("user.home")
     val outputFile = Paths.get(userHome, ".winget-monitor")
 
-    Files.writeString(
-        outputFile,
-        content,
-        StandardOpenOption.CREATE,
-        StandardOpenOption.TRUNCATE_EXISTING
-    )
+    val temporaryFile = Files.createTempFile(outputFile.toAbsolutePath().parent, ".winget-monitor-", ".tmp")
+    try {
+        Files.writeString(temporaryFile, content)
+        try {
+            Files.move(temporaryFile, outputFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } catch (e: AtomicMoveNotSupportedException) {
+            Files.move(temporaryFile, outputFile, StandardCopyOption.REPLACE_EXISTING)
+        }
+    } finally {
+        Files.deleteIfExists(temporaryFile)
+    }
 }
 
 /**
@@ -232,7 +250,7 @@ data class Update(
 /**
  * Exception thrown when winget is not installed or fails to run.
  */
-class WingetNotInstalledException(message: String) : Exception(message)
+class ScanException(val code: String, message: String) : Exception(message)
 
 /**
  * Logger class for handling log messages.

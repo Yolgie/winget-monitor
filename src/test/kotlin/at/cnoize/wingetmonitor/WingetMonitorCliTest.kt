@@ -2,6 +2,7 @@ package at.cnoize.wingetmonitor
 
 import com.google.gson.JsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledOnOs
@@ -23,6 +24,7 @@ class WingetMonitorCliTest {
     fun `installed CLI writes available upgrades and logs success`() {
         val result = runMonitor(createPowerShellStub(), output = upgradeOutput())
 
+        assertEquals(0, result.exitCode, result.log)
         assertUpdates(expectedUpgrades, result.report)
         assertTrue("Found 2 updates" in result.log, result.log)
     }
@@ -31,24 +33,58 @@ class WingetMonitorCliTest {
     fun `installed CLI writes an empty report when WinGet finds no upgrades`() {
         val result = runMonitor(createPowerShellStub(), output = "No available upgrade found.\n")
 
+        assertEquals(0, result.exitCode, result.log)
         assertUpdates(emptyList(), result.report)
         assertTrue("Found 0 updates" in result.log, result.log)
     }
 
     @Test
-    fun `installed CLI writes an empty report when PowerShell is missing`() {
+    fun `installed CLI writes a failed report when PowerShell is missing`() {
         val result = runMonitor(tempDir.resolve("missing powershell.exe"))
 
-        assertUpdates(emptyList(), result.report)
-        assertTrue("Cannot run program" in result.log, result.log)
+        assertFailedScan(result, "command_unavailable")
     }
 
     @Test
     fun `installed CLI reports a nonzero command exit in the log`() {
         val result = runMonitor(createPowerShellStub(), output = upgradeOutput(), commandExitCode = 42)
 
-        assertUpdates(emptyList(), result.report)
-        assertTrue("Winget command failed with exit code 42" in result.log, result.log)
+        assertFailedScan(result, "command_failed")
+        assertTrue("exit code 42" in result.report.getAsJsonObject("error").get("message").asString)
+    }
+
+    @Test
+    fun `installed CLI writes a failed report for unrecognized output`() {
+        val result = runMonitor(createPowerShellStub(), output = "Multiple installed packages found matching input criteria.")
+
+        assertFailedScan(result, "invalid_output")
+    }
+
+    @Test
+    fun `installed CLI rejects partial updates when WinGet reports a source failure`() {
+        val warning = "Failed when searching source; results will not be included: msstore"
+        val result = runMonitor(createPowerShellStub(), output = "\u001b[33m$warning\u001b[0m\n${upgradeOutput()}")
+
+        assertFailedScan(result, "incomplete_sources")
+        assertEquals(warning, result.report.getAsJsonObject("error").get("message").asString)
+    }
+
+    @Test
+    fun `installed CLI rejects an empty result when a source could not refresh`() {
+        val result = runMonitor(
+            createPowerShellStub(),
+            output = "Failed in attempting to update the source: winget\nNo packages need an update."
+        )
+
+        assertFailedScan(result, "incomplete_sources")
+    }
+
+    private fun assertFailedScan(result: RunResult, code: String) {
+        assertEquals(1, result.exitCode, result.log)
+        assertEquals("failed", result.report.get("status").asString)
+        assertEquals(code, result.report.getAsJsonObject("error").get("code").asString)
+        assertFalse(result.report.has("updateCount"))
+        assertFalse(result.report.has("updates"))
     }
 
     private fun createPowerShellStub(): Path {
@@ -56,8 +92,8 @@ class WingetMonitorCliTest {
         stub.writeText(
             """
             #!/bin/sh
-            if [ "$#" -ne 2 ] || [ "$1" != '-Command' ] ||
-                [ "$2" != '&{winget upgrade --accept-source-agreements}' ]; then
+            if [ "$#" -ne 3 ] || [ "$1" != '-NoProfile' ] || [ "$2" != '-Command' ] ||
+                [ "$3" != '&{${'$'}global:LASTEXITCODE = 1; winget upgrade --accept-source-agreements; exit ${'$'}LASTEXITCODE}' ]; then
                 exit 99
             fi
             printf '%s' "${'$'}WINGET_TEST_OUTPUT"
@@ -71,7 +107,7 @@ class WingetMonitorCliTest {
     private fun runMonitor(powershell: Path, output: String = "", commandExitCode: Int = 0): RunResult {
         val home = tempDir.resolve("test home").createDirectory()
         val reportFile = home.resolve(".winget-monitor")
-        reportFile.writeText("previous report")
+        reportFile.writeText("""{"timestamp":"2026-01-15T12:34:56Z","updateCount":0,"updates":[]}""")
         val console = tempDir.resolve("console.log")
         val launcher = Path.of(System.getProperty("wingetMonitor.installDir"), "bin", "winget-monitor")
         val builder = ProcessBuilder(launcher.toString())
@@ -91,7 +127,6 @@ class WingetMonitorCliTest {
         val process = builder.start()
         try {
             assertTrue(process.waitFor(20, TimeUnit.SECONDS)) { "CLI timed out:\n${console.readText()}" }
-            assertEquals(0, process.exitValue()) { console.readText() }
         } finally {
             if (process.isAlive) {
                 process.destroyForcibly()
@@ -101,8 +136,8 @@ class WingetMonitorCliTest {
         val report = readReport(reportFile.readText())
         val timestamp = Instant.parse(report.get("timestamp").asString)
         assertTrue(timestamp >= before && timestamp <= Instant.now(), "Unexpected report timestamp $timestamp")
-        return RunResult(report, home.resolve(".winget-monitor.log").readText())
+        return RunResult(process.exitValue(), report, home.resolve(".winget-monitor.log").readText())
     }
 
-    private data class RunResult(val report: JsonObject, val log: String)
+    private data class RunResult(val exitCode: Int, val report: JsonObject, val log: String)
 }

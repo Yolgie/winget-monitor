@@ -4,6 +4,7 @@ import com.google.gson.GsonBuilder
 import com.google.gson.JsonObject
 import com.google.gson.Strictness
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -21,6 +22,7 @@ internal val expectedUpgrades = listOf(
 )
 
 internal fun assertUpdates(expected: List<Update>, report: JsonObject) {
+    assertEquals("ok", report.get("status").asString)
     assertEquals(expected.size, report.get("updateCount").asInt)
     assertEquals(gson.toJsonTree(expected), report.getAsJsonArray("updates"))
 }
@@ -34,15 +36,35 @@ class WingetMonitorTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["", "No available upgrade found.", "No updates available", "Name Id Version Available"])
-    fun `returns no updates without a complete table`(output: String) {
+    @ValueSource(strings = [
+        "No available upgrade found.",
+        "No packages need an update.",
+        "No installed package found matching input criteria.",
+        "No updates available",
+        "0 upgrades available."
+    ])
+    fun `recognizes confirmed empty results`(output: String) {
         assertEquals(emptyList<Update>(), parseWingetOutput(output))
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = [
+        "",
+        " ",
+        "Multiple installed packages found matching input criteria.",
+        "Name Id Version Available",
+        "Name Id Version Available\n-------------------------\nshort"
+    ])
+    fun `rejects output without a result`(output: String) {
+        val error = assertThrows(ScanException::class.java) { parseWingetOutput(output) }
+
+        assertEquals("invalid_output", error.code)
     }
 
     @Test
     fun `round trips escaped values and the supplied timestamp`() {
         val timestamp = "2026-01-15T12:34:56Z"
-        val updates = listOf(Update("Tools \"Édition\"\\Suite", "2.0\npreview\t1", "winget"))
+        val updates = listOf(Update("Tools \"Édition\"\\Suite", "2.0\npreview\t1\u000c", "winget"))
 
         val report = readReport(createJsonOutput(timestamp, updates))
 
