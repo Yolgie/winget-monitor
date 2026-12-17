@@ -1,14 +1,13 @@
 package at.cnoize.wingetmonitor
 
+import org.slf4j.Logger
+import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
-import java.nio.file.StandardOpenOption
 import java.time.Instant
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 
 /**
  * Winget Update Monitor
@@ -16,10 +15,10 @@ import java.time.format.DateTimeFormatter
  * A utility to check for available Windows program updates using winget.
  */
 fun main() {
-    val logger = Logger()
+    val logger = LoggerFactory.getLogger("at.cnoize.wingetmonitor")
     val timestampStr = Instant.now().toString()
 
-    logger.log("Starting Winget Update Monitor at $timestampStr")
+    logger.info("Starting Winget Update Monitor")
 
     try {
         val wingetOutput = runWingetCommand(logger)
@@ -27,21 +26,20 @@ fun main() {
         val jsonOutput = createJsonOutput(timestampStr, updates)
         writeOutputFile(jsonOutput)
 
-        logger.log("Found ${updates.size} updates")
-        logger.log("Finished Winget Update Monitor")
+        logger.info("Found {} updates", updates.size)
+        logger.info("Finished Winget Update Monitor")
 
         System.exit(0)
     } catch (e: ScanException) {
-        logger.log("Scan failed (${e.code}): ${e.message}")
+        logger.error("Scan failed ({}): {}", e.code, e.message)
         try {
             writeOutputFile(createFailureJson(timestampStr, e))
         } catch (writeError: IOException) {
-            logger.log("Could not write failed scan report: ${writeError.message}")
+            logger.error("Could not write failed scan report", writeError)
         }
         System.exit(1)
     } catch (e: Exception) {
-        logger.log("Internal error: ${e.message}")
-        e.printStackTrace()
+        logger.error("Internal error", e)
 
         System.exit(1)
     }
@@ -56,7 +54,7 @@ fun main() {
 fun runWingetCommand(logger: Logger): String {
     // Installer flags such as --accept-package-agreements disable upgrade listing mode.
     val wingetCommand = "winget upgrade --accept-source-agreements"
-    logger.log("Executing command: $wingetCommand")
+    logger.info("Executing command: {}", wingetCommand)
 
     val powershell = System.getenv("WINGET_MONITOR_POWERSHELL") ?: "powershell.exe"
     val process = try {
@@ -251,35 +249,3 @@ data class Update(
  * Exception thrown when winget is not installed or fails to run.
  */
 class ScanException(val code: String, message: String) : Exception(message)
-
-/**
- * Logger class for handling log messages.
- */
-class Logger {
-    private val logFile = Paths.get(System.getProperty("user.home"), ".winget-monitor.log")
-
-    /**
-     * Logs a message to the log file.
-     */
-    fun log(message: String) {
-        val timestamp = LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
-        val logMessage = "[$timestamp] $message\n"
-
-        System.out.print(logMessage)
-
-        try {
-            if (!Files.exists(logFile)) {
-                Files.createFile(logFile)
-            }
-
-            Files.write(
-                logFile,
-                logMessage.toByteArray(),
-                StandardOpenOption.APPEND
-            )
-        } catch (e: Exception) {
-            System.err.println("Failed to write to log file: ${e.message}")
-            System.err.println(logMessage)
-        }
-    }
-}

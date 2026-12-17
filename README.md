@@ -37,10 +37,10 @@ For a one-off development run, use `.\gradlew.bat run`.
 
 ## Reading the results
 
-The monitor writes two files in the home directory of the account running the scan (normally `%USERPROFILE%`).
+The monitor writes the report and log in the home directory of the account running the scan (normally `%USERPROFILE%`).
 
 - `.winget-monitor` contains the latest JSON report. Each scan replaces the previous report.
-- `.winget-monitor.log` records execution details.
+- `.winget-monitor.log` records the same messages shown in the console, with UTC timestamps and log levels. Logback rotates the file on the first scan of each new UTC day and keeps seven days of archives named `.winget-monitor.YYYY-MM-DD.log`.
 
 Check `status` before reading the update list. The UTC `timestamp` marks the start of the scan. Each update's `version` is the available version from WinGet's **Available** column.
 
