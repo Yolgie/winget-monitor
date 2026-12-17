@@ -15,6 +15,8 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
+import kotlin.io.path.exists
+import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readText
 import kotlin.io.path.setLastModifiedTime
 import kotlin.io.path.writeText
@@ -49,6 +51,28 @@ class WingetMonitorCliTest {
         assertEquals(0, result.exitCode, result.log)
         assertUpdates(expectedUpgrades, result.report)
         assertTrue("Found 2 updates" in result.log, result.log)
+    }
+
+    @Test
+    fun `a failed rescan replaces successful results and preserves the log history`() {
+        val powershell = createPowerShellStub()
+        val first = runMonitor(powershell, output = upgradeOutput())
+        assertEquals(0, first.exitCode, first.log)
+        assertUpdates(expectedUpgrades, first.report)
+
+        val warning = "Failed in attempting to update the source: \"C:\\Dépôt\""
+        val second = runMonitor(powershell, output = "${upgradeOutput()}\r\n$warning\r\n")
+
+        assertFailedScan(second, "incomplete_sources")
+        assertEquals(warning, second.report.getAsJsonObject("error").get("message").asString)
+        val errorLine = second.log.lineSequence().single { "ERROR Scan failed" in it }
+        assertTrue(errorLine.endsWith("ERROR Scan failed (incomplete_sources): $warning"), errorLine)
+        assertTrue(errorLine.startsWith("[") && "Z] ERROR" in errorLine, errorLine)
+        assertTrue(errorLine in tempDir.resolve("console.log").readText())
+
+        // A UTC midnight between invocations can move the first scan to an archive.
+        val archives = home.listDirectoryEntries(".winget-monitor.*.log").joinToString("") { it.readText() }
+        assertTrue((archives + second.log).startsWith(first.log), second.log)
     }
 
     @Test
@@ -130,7 +154,9 @@ class WingetMonitorCliTest {
     private fun runMonitor(powershell: Path, output: String = "", commandExitCode: Int = 0): RunResult {
         home.createDirectories()
         val reportFile = home.resolve(".winget-monitor")
-        reportFile.writeText("""{"timestamp":"2026-01-15T12:34:56Z","updateCount":0,"updates":[]}""")
+        if (!reportFile.exists()) {
+            reportFile.writeText("""{"timestamp":"2026-01-15T12:34:56Z","updateCount":0,"updates":[]}""")
+        }
         val console = tempDir.resolve("console.log")
         val launcher = Path.of(System.getProperty("wingetMonitor.installDir"), "bin", "winget-monitor")
         val builder = ProcessBuilder(launcher.toString())

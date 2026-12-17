@@ -35,6 +35,27 @@ class WingetMonitorTest {
         assertEquals(expectedUpgrades, parseWingetOutput(windowsOutput))
     }
 
+    @Test
+    fun `reads a colored table without a Source column`() {
+        val output = """
+            Name       Id           Version  Available
+            ------------------------------------------
+            Éditeur    Tools.Edit   1.0      2.0
+            1 upgrade available.
+        """.trimIndent().replace("Éditeur", "\u001b[32mÉditeur\u001b[0m")
+
+        assertEquals(listOf(Update("Éditeur", "2.0", "winget")), parseWingetOutput(output))
+    }
+
+    @Test
+    fun `rejects the entire scan when a later row is truncated`() {
+        val output = upgradeOutput().substringBefore("PowerToys") + "PowerToys  "
+
+        val error = assertThrows(ScanException::class.java) { parseWingetOutput(output) }
+
+        assertEquals("invalid_output", error.code)
+    }
+
     @ParameterizedTest
     @ValueSource(strings = [
         "No available upgrade found.",
